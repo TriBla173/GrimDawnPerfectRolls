@@ -1,0 +1,28 @@
+# .NET build output
+bin/
+obj/
+publish/
+publish-*/
+dist/
+
+# Runtime and release artifacts
+*.exe
+*.dll
+*.pdb
+*.zip
+*.7z
+*.rar
+*.log
+
+# Local launch helpers
+*.cmd
+*.bat
+
+# IDE and OS files
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+.DS_Store
+Thumbs.db
