@@ -22,7 +22,7 @@ It does not use `CreateRemoteThread`, DLL injection, process hollowing, a kernel
 Before the game starts, the application calculates the SHA-256 hash of the installed x64 `Game.dll`. Only this supported hash is accepted:
 
 ```text
-8967338EC716115BECF377A9C7911461BD6B7083C617D608EB69F583BDEF1FE9
+692E95458FFFF086489727B385796EF8831296A9F04E8B28F9E75A7C0DE1B807
 ```
 
 Before writing any memory, every target address is compared with the expected original bytes. If any address differs, no patch is applied. If a write or post-write verification fails, previously applied changes are restored on a best-effort basis.

@@ -10,7 +10,7 @@ namespace GrimDawnPerfectRolls;
 internal static class Program
 {
     private const string ExpectedGameDllSha256 =
-        "8967338EC716115BECF377A9C7911461BD6B7083C617D608EB69F583BDEF1FE9";
+        "692E95458FFFF086489727B385796EF8831296A9F04E8B28F9E75A7C0DE1B807";
 
     private const uint ProcessVmOperation = 0x0008;
     private const uint ProcessVmRead = 0x0010;
@@ -487,34 +487,34 @@ internal static class Program
         {
             new(
                 "Character attribute roll",
-                0x000B8E96,
+                0x000B9056,
                 Bytes("45 0F 45 D9 33 D2 41 F7 F3"),
                 Bytes("41 8B D1 FF CA 90 90 90 90")),
             new(
                 "Damage and defense attribute roll",
-                0x001770ED,
+                0x001775AD,
                 Bytes("45 0F 45 D9 33 D2 41 F7 F3"),
                 Bytes("41 8B D1 FF CA 90 90 90 90")),
             new(
                 "Skill attribute roll",
-                0x00507822,
+                0x005082E2,
                 Bytes("41 0F 45 C9 33 D2 F7 F1"),
                 Bytes("41 8B D1 FF CA 90 90 90")),
             new(
                 "Damage conversion multiplier",
-                0x00168DDA,
+                0x0016929A,
                 Bytes("F3 48 0F 2A C0 F3 0F 59 C4 F3 0F 59 C1"),
                 Bytes("0F 28 C1 90 90 90 90 90 90 90 90 90 90"))
         };
 
-        AddPointerPatch(result, moduleBase, "Cooldown modifier prefix", 0x00768180, 0x00505900, 0x00505CF0);
-        AddPointerPatch(result, moduleBase, "Cooldown modifier suffix", 0x00768188, 0x00505990, 0x00505DB0);
-        AddPointerPatch(result, moduleBase, "Cooldown modifier record", 0x00768190, 0x00505A20, 0x00505E70);
-        AddPointerPatch(result, moduleBase, "Cooldown modifier base value", 0x007681F8, 0x005074F0, 0x00507630);
-        AddPointerPatch(result, moduleBase, "Cooldown value prefix", 0x007682E0, 0x00505900, 0x00505CF0);
-        AddPointerPatch(result, moduleBase, "Cooldown value suffix", 0x007682E8, 0x00505990, 0x00505DB0);
-        AddPointerPatch(result, moduleBase, "Cooldown value record", 0x007682F0, 0x00505A20, 0x00505E70);
-        AddPointerPatch(result, moduleBase, "Cooldown value base", 0x00768358, 0x005074F0, 0x00507630);
+        AddPointerPatch(result, moduleBase, "Cooldown modifier prefix", 0x00768618, 0x005063C0, 0x005067B0);
+        AddPointerPatch(result, moduleBase, "Cooldown modifier suffix", 0x00768620, 0x00506450, 0x00506870);
+        AddPointerPatch(result, moduleBase, "Cooldown modifier record", 0x00768628, 0x005064E0, 0x00506930);
+        AddPointerPatch(result, moduleBase, "Cooldown modifier base value", 0x00768690, 0x00507FB0, 0x005080F0);
+        AddPointerPatch(result, moduleBase, "Cooldown value prefix", 0x00768778, 0x005063C0, 0x005067B0);
+        AddPointerPatch(result, moduleBase, "Cooldown value suffix", 0x00768780, 0x00506450, 0x00506870);
+        AddPointerPatch(result, moduleBase, "Cooldown value record", 0x00768788, 0x005064E0, 0x00506930);
+        AddPointerPatch(result, moduleBase, "Cooldown value base", 0x007687F0, 0x00507FB0, 0x005080F0);
         return result;
     }
 

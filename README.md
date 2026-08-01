@@ -37,8 +37,9 @@ It forces maximum rolls for character, damage, defense, and skill attributes, in
 ### Compatibility and safety
 
 - Steam x64 build only.
+- Supported game version: `1.3.0.4`.
 - Supported `Game.dll` SHA256:
-  `8967338EC716115BECF377A9C7911461BD6B7083C617D608EB69F583BDEF1FE9`
+  `692E95458FFFF086489727B385796EF8831296A9F04E8B28F9E75A7C0DE1B807`
 - Unknown or updated game versions are rejected before any memory is changed.
 - If attaching after a character has already loaded, return to the main menu and reload the character.
 - The launcher is unsigned and writes to game memory, so security software may flag it. Review the included hash/source before allowing it; do not disable security software globally.
@@ -85,8 +86,9 @@ Grim Dawn\
 ### 兼容性与安全
 
 - 仅支持 Steam x64 版。
+- 支持的游戏版本：`1.3.0.4`。
 - 支持的 `Game.dll` SHA256：
-  `8967338EC716115BECF377A9C7911461BD6B7083C617D608EB69F583BDEF1FE9`
+  `692E95458FFFF086489727B385796EF8831296A9F04E8B28F9E75A7C0DE1B807`
 - 遇到未知版本或游戏更新后的 DLL 时，会在修改内存前拒绝运行。
 - 如果在角色已经载入后附加补丁，请返回主菜单并重新载入角色。
 - 启动器未进行数字签名，并且会写入游戏进程内存，因此安全软件可能报警。建议核对哈希或源码后再放行，不要全局关闭安全软件。
