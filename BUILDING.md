@@ -7,7 +7,6 @@ This document describes how to reproduce the public Windows x64 executable from 
 - Windows 10 or Windows 11 x64
 - .NET SDK 10.0.302
 - PowerShell 5.1 or later
-- Steam x64 version of Grim Dawn for the optional `--check` verification
 
 The project has no third-party NuGet package dependencies.
 
@@ -42,30 +41,22 @@ publish\GrimDawnPerfectRolls.exe
 
 The self-contained publish includes the required .NET runtime, so end users do not need to install .NET separately.
 
-## Offline self-test
+## Manual monitor verification
 
-The self-test creates a private mapped memory image, applies every supported patch, verifies the written bytes, and then releases the image. It does not start or modify the game.
-
-```powershell
-.\publish\GrimDawnPerfectRolls.exe --self-test
-```
-
-Expected result:
-
-```text
-Offline memory self-test passed: all 12 patches were written and verified.
-No game process or file was modified.
-```
-
-## Installed-game verification
-
-Place the published executable in the Grim Dawn installation directory and run:
+Run the published executable without arguments:
 
 ```powershell
-.\GrimDawnPerfectRolls.exe --check
+.\publish\GrimDawnPerfectRolls.exe
 ```
 
-This verifies the supported `Game.dll` SHA-256 without modifying the file or starting the game.
+Expected behavior:
+
+1. The application remains open and waits when Grim Dawn is not running.
+2. Start the x64 game normally. The application detects the process and reports that Perfect Rolls was applied.
+3. Exit the game. The application reports that monitoring continues.
+4. Start the game again. The new process is detected and patched automatically.
+
+The application does not locate or start the game itself.
 
 ## Create the release archive
 

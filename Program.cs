@@ -1,25 +1,40 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
-using System.Security.Cryptography;
 using System.Text;
-using Microsoft.Win32;
 
 namespace GrimDawnPerfectRolls;
 
 internal static class Program
 {
-    private const string ExpectedGameDllSha256 =
-        "692E95458FFFF086489727B385796EF8831296A9F04E8B28F9E75A7C0DE1B807";
-
     private const uint ProcessVmOperation = 0x0008;
     private const uint ProcessVmRead = 0x0010;
     private const uint ProcessVmWrite = 0x0020;
     private const uint ProcessQueryInformation = 0x0400;
     private const uint PageExecuteReadWrite = 0x40;
-    private const uint DontResolveDllReferences = 0x00000001;
+    private const uint ImageScnMemExecute = 0x20000000;
+    private const uint ImageScnMemRead = 0x40000000;
 
-    private static readonly TimeSpan LaunchTimeout = TimeSpan.FromSeconds(60);
+    private static readonly BytePattern IntegerRollLocator = BytePattern.Parse(
+        "2B C1 8D 88 FF FF FF 7F 0F 48 C1 45 85 C9 89 03 " +
+        "?? ?? ?? ?? ?? ?? ?? ?? ?? 41 03 D2 66 0F 6E D2 0F 5B D2 F3 0F 58 D1 0F 28 C2");
+    private static readonly BytePattern SkillRollLocator = BytePattern.Parse(
+        "2B C1 8D 88 FF FF FF 7F 0F 48 C1 45 85 C9 B9 01 00 00 00 41 89 03 " +
+        "?? ?? ?? ?? ?? ?? ?? ?? 41 03 D2 66 0F 6E D2 0F 5B D2 F3 0F 58 D1 0F 28 C2");
+    private static readonly BytePattern ConversionLocator = BytePattern.Parse(
+        "8B C1 41 89 03 49 8B 49 10 ?? ?? ?? ?? ?? ?? ?? ?? ?? ?? ?? ?? ?? " +
+        "F3 0F 58 C2 F3 0F 58 C5 F3 0F 59 04 99 F3 0F 5F C3");
+    private static readonly BytePattern OriginalCooldownHandlers = BytePattern.Parse(
+        "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 20 48 8B 02 48 8B FA " +
+        "48 8B 51 60 48 8B D9 0F 57 D2 48 8B CF 49 8B F0 FF 50 48 F3 0F 11 43 ?? 48 85 F6 74 ??");
+    private static readonly BytePattern MaximumCooldownHandlerTails = BytePattern.Parse(
+        "F3 0F 10 4B ?? 0F 28 D0 0F 2E CE 74 ?? 0F 28 C1 B9 01 00 00 00 " +
+        "F3 0F 59 C2 F3 0F 59 05 ?? ?? ?? ?? F3 0F 2C C0 85 C0 0F 44 C1");
+    private static readonly BytePattern MaximumCooldownBase = BytePattern.Parse(
+        "48 83 EC 28 0F 28 D9 0F 57 E4 0F 2F DC 0F 86 ?? ?? ?? ?? " +
+        "48 8B 41 10 F3 0F 5F DC 48 8B 49 18");
+    private static readonly BytePattern CooldownTableDiscriminator = BytePattern.Parse(
+        "B8 01 00 00 00 C3 CC CC CC CC CC CC CC CC CC CC 0F 57 C0 C3 CC CC CC CC");
 
     public static int Main(string[] args)
     {
@@ -43,135 +58,61 @@ internal static class Program
 
     private static int Run(string[] args)
     {
-        var options = Options.Parse(args);
-        var runningAtStart = FindGameWithModule();
-        var gameExe = ResolveGameExecutable(options.GamePath, runningAtStart?.Process);
-        var gameDll = Path.Combine(Path.GetDirectoryName(gameExe)!, "Game.dll");
-
-        VerifyOfficialGameDll(gameDll);
-        Console.WriteLine("Official Game.dll verified.");
-        Console.WriteLine($"Path: {gameDll}");
-
-        if (options.CheckOnly)
+        if (args.Length != 0)
         {
-            Console.WriteLine("Check complete. No files were modified.");
-            return 0;
+            throw new ArgumentException(
+                "This version does not accept game paths or launch options. Run it without arguments.");
         }
 
-        if (options.SelfTest)
-        {
-            RunSelfTest(gameDll);
-            return 0;
-        }
-
-        ProcessModuleMatch match;
-        if (runningAtStart is not null)
-        {
-            match = runningAtStart;
-            Console.WriteLine($"Found a running game process. PID: {match.Process.Id}");
-            Console.WriteLine("If a character is already loaded, return to the main menu and reload it.");
-        }
-        else
-        {
-            Console.WriteLine("Starting Grim Dawn x64 through Steam...");
-            StartGame(gameExe);
-            match = WaitForGameModule(LaunchTimeout);
-        }
-
+        Console.WriteLine("Perfect Rolls monitor is running.");
+        Console.WriteLine("Start Grim Dawn normally through Steam, GOG, or any other shortcut.");
+        Console.WriteLine("Close this window or press Ctrl+C to stop monitoring.");
         while (true)
         {
-            var result = ApplyRuntimePatch(match.Process, match.Module.BaseAddress.ToInt64());
-            Console.ForegroundColor = ConsoleColor.Green;
-            Console.WriteLine(result == PatchState.AlreadyPatched
-                ? $"Perfect Rolls is already active in PID {match.Process.Id}."
-                : $"Perfect Rolls was applied to PID {match.Process.Id}.");
-            Console.ResetColor();
-            Console.WriteLine("Game.dll remains untouched. All memory changes disappear when the game exits.");
-
-            if (options.NoWait)
+            Console.WriteLine();
+            Console.WriteLine("Waiting for a Grim Dawn x64 process...");
+            var match = WaitForGameModuleIndefinitely();
+            Console.WriteLine($"Detected Grim Dawn. PID: {match.Process.Id}");
+            try
             {
-                var replacement = WaitForReplacement(match, TimeSpan.FromSeconds(10));
-                if (replacement is null)
-                {
-                    break;
-                }
-
+                var result = ApplyRuntimePatch(match.Process, match.Module.BaseAddress.ToInt64());
+                Console.ForegroundColor = ConsoleColor.Green;
+                Console.WriteLine(result == PatchState.AlreadyPatched
+                    ? $"Perfect Rolls is already active in PID {match.Process.Id}."
+                    : $"Perfect Rolls was applied to PID {match.Process.Id}.");
+                Console.ResetColor();
                 Console.WriteLine(
-                    $"Steam process handoff detected: PID {match.Process.Id} -> {replacement.Process.Id}");
-                match = replacement;
-                continue;
+                    "Game.dll remains untouched. All memory changes disappear when the game exits.");
+            }
+            catch (Exception ex)
+            {
+                Console.ForegroundColor = ConsoleColor.Red;
+                Console.Error.WriteLine("Could not apply Perfect Rolls to this game process:");
+                Console.Error.WriteLine(ex.Message);
+                Console.ResetColor();
+                Console.WriteLine("The monitor will try again after this game process exits.");
             }
 
-            Console.WriteLine("The launcher will remain open and monitor Steam process handoffs...");
             try
             {
                 match.Process.WaitForExit();
             }
-            catch (InvalidOperationException)
+            catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
             {
-                // The process exited between patching and waiting.
+                // The game exited between detection and waiting, or its wait handle was unavailable.
+            }
+            finally
+            {
+                match.Process.Dispose();
             }
 
-            var next = TryWaitForGameModule(TimeSpan.FromSeconds(10));
-            if (next is null)
-            {
-                Console.WriteLine("Grim Dawn has exited.");
-                break;
-            }
-
-            Console.WriteLine($"Steam started a replacement game process. Attaching to PID {next.Process.Id}...");
-            match = next;
+            Console.WriteLine("Grim Dawn has exited. Monitoring continues.");
         }
-
-        return 0;
     }
 
-    private static void StartGame(string gameExe)
+    private static ProcessModuleMatch WaitForGameModuleIndefinitely()
     {
-        try
-        {
-            var steamStart = new ProcessStartInfo
-            {
-                FileName = "steam://rungameid/219990",
-                UseShellExecute = true
-            };
-            var steam = Process.Start(steamStart);
-            if (steam is not null)
-            {
-                steam.Dispose();
-                return;
-            }
-        }
-        catch
-        {
-            // Fall back to the executable when the Steam URL handler is unavailable.
-        }
-
-        var directStart = new ProcessStartInfo
-        {
-            FileName = gameExe,
-            WorkingDirectory = Path.GetDirectoryName(gameExe)!,
-            UseShellExecute = true
-        };
-
-        var started = Process.Start(directStart);
-        if (started is null)
-        {
-            throw new InvalidOperationException("Could not start Grim Dawn through Steam or Grim Dawn.exe.");
-        }
-        started.Dispose();
-    }
-
-    private static ProcessModuleMatch WaitForGameModule(TimeSpan timeout)
-    {
-        return TryWaitForGameModule(timeout) ??
-               throw new TimeoutException($"Timed out waiting for Game.dll ({timeout.TotalSeconds:0} seconds).");
-    }
-
-    private static ProcessModuleMatch? TryWaitForGameModule(TimeSpan timeout)
-    {
-        var deadline = DateTime.UtcNow + timeout;
-        while (DateTime.UtcNow < deadline)
+        while (true)
         {
             var match = FindGameWithModule();
             if (match is not null)
@@ -179,35 +120,8 @@ internal static class Program
                 return match;
             }
 
-            Thread.Sleep(25);
+            Thread.Sleep(250);
         }
-
-        return null;
-    }
-
-    private static ProcessModuleMatch? WaitForReplacement(
-        ProcessModuleMatch current,
-        TimeSpan watchDuration)
-    {
-        var deadline = DateTime.UtcNow + watchDuration;
-        while (DateTime.UtcNow < deadline)
-        {
-            try
-            {
-                if (current.Process.HasExited)
-                {
-                    return TryWaitForGameModule(TimeSpan.FromSeconds(10));
-                }
-            }
-            catch (InvalidOperationException)
-            {
-                return TryWaitForGameModule(TimeSpan.FromSeconds(10));
-            }
-
-            Thread.Sleep(50);
-        }
-
-        return null;
     }
 
     private static ProcessModuleMatch? FindGameWithModule()
@@ -235,175 +149,8 @@ internal static class Program
         return null;
     }
 
-    private static string ResolveGameExecutable(string? explicitPath, Process? running)
-    {
-        if (!string.IsNullOrWhiteSpace(explicitPath))
-        {
-            return NormalizeGameExecutable(explicitPath);
-        }
-
-        if (running is not null)
-        {
-            try
-            {
-                if (!string.IsNullOrWhiteSpace(running.MainModule?.FileName))
-                {
-                    return NormalizeGameExecutable(running.MainModule.FileName);
-                }
-            }
-            catch
-            {
-                // Fall through to installed-path discovery.
-            }
-        }
-
-        var candidates = new List<string>
-        {
-            Path.Combine(AppContext.BaseDirectory, @"x64\Grim Dawn.exe"),
-            Path.Combine(Environment.CurrentDirectory, @"x64\Grim Dawn.exe"),
-            Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
-                @"Steam\steamapps\common\Grim Dawn\x64\Grim Dawn.exe")
-        };
-
-        foreach (var root in GetSteamLibraryRoots())
-        {
-            candidates.Add(Path.Combine(root, @"steamapps\common\Grim Dawn\x64\Grim Dawn.exe"));
-        }
-
-        var found = candidates
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .FirstOrDefault(File.Exists);
-
-        if (found is null)
-        {
-            throw new FileNotFoundException(
-                "Grim Dawn x64 was not found. Extract this launcher into the Grim Dawn installation " +
-                "folder, or use --game \"full path to x64\\Grim Dawn.exe\".");
-        }
-
-        return Path.GetFullPath(found);
-    }
-
-    private static string NormalizeGameExecutable(string path)
-    {
-        var fullPath = Path.GetFullPath(path.Trim('"'));
-        if (Directory.Exists(fullPath))
-        {
-            fullPath = Path.Combine(fullPath, "Grim Dawn.exe");
-        }
-
-        if (!File.Exists(fullPath))
-        {
-            throw new FileNotFoundException("Grim Dawn.exe was not found.", fullPath);
-        }
-
-        if (!string.Equals(Path.GetFileName(fullPath), "Grim Dawn.exe", StringComparison.OrdinalIgnoreCase))
-        {
-            throw new ArgumentException("--game must point to x64\\Grim Dawn.exe.");
-        }
-
-        return fullPath;
-    }
-
-    private static IEnumerable<string> GetSteamLibraryRoots()
-    {
-        var steamRoots = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var registryPath in new[]
-                 {
-                     @"HKEY_CURRENT_USER\Software\Valve\Steam",
-                     @"HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Valve\Steam"
-                 })
-        {
-            var valueName = registryPath.StartsWith("HKEY_CURRENT_USER", StringComparison.Ordinal)
-                ? "SteamPath"
-                : "InstallPath";
-            var value = Registry.GetValue(registryPath, valueName, null) as string;
-            if (!string.IsNullOrWhiteSpace(value))
-            {
-                steamRoots.Add(value);
-            }
-        }
-
-        foreach (var steamRoot in steamRoots.ToArray())
-        {
-            var libraryFile = Path.Combine(steamRoot, @"steamapps\libraryfolders.vdf");
-            if (!File.Exists(libraryFile))
-            {
-                continue;
-            }
-
-            foreach (var line in File.ReadLines(libraryFile))
-            {
-                var marker = "\"path\"";
-                var markerIndex = line.IndexOf(marker, StringComparison.OrdinalIgnoreCase);
-                if (markerIndex < 0)
-                {
-                    continue;
-                }
-
-                var remainder = line[(markerIndex + marker.Length)..].Trim();
-                if (remainder.Length >= 2 && remainder[0] == '"' && remainder[^1] == '"')
-                {
-                    steamRoots.Add(remainder[1..^1].Replace(@"\\", @"\"));
-                }
-            }
-        }
-
-        return steamRoots;
-    }
-
-    private static void VerifyOfficialGameDll(string gameDll)
-    {
-        if (!File.Exists(gameDll))
-        {
-            throw new FileNotFoundException("Game.dll was not found in the x64 folder.", gameDll);
-        }
-
-        using var stream = File.OpenRead(gameDll);
-        var hash = Convert.ToHexString(SHA256.HashData(stream));
-        if (!string.Equals(hash, ExpectedGameDllSha256, StringComparison.OrdinalIgnoreCase))
-        {
-            throw new InvalidDataException(
-                "Game.dll is not the supported official version.\n" +
-                $"Current SHA256:  {hash}\n" +
-                $"Expected SHA256: {ExpectedGameDllSha256}\n" +
-                "Restore the official file first. The patch must also be updated after a game update.");
-        }
-    }
-
-    private static void RunSelfTest(string gameDll)
-    {
-        var module = LoadLibraryEx(gameDll, IntPtr.Zero, DontResolveDllReferences);
-        if (module == IntPtr.Zero)
-        {
-            throw new InvalidOperationException(
-                $"Could not map a Game.dll self-test image. Win32 error: {Marshal.GetLastWin32Error()}");
-        }
-
-        try
-        {
-            using var current = Process.GetCurrentProcess();
-            var result = ApplyRuntimePatch(current, module.ToInt64());
-            if (result != PatchState.Applied)
-            {
-                throw new InvalidOperationException("The self-test image was unexpectedly already patched.");
-            }
-
-            Console.ForegroundColor = ConsoleColor.Green;
-            Console.WriteLine("Offline memory self-test passed: all 12 patches were written and verified.");
-            Console.ResetColor();
-            Console.WriteLine("The self-test used a temporary memory image and did not start or modify the game.");
-        }
-        finally
-        {
-            FreeLibrary(module);
-        }
-    }
-
     private static PatchState ApplyRuntimePatch(Process process, long moduleBase)
     {
-        var patches = CreatePatches(moduleBase);
         var access = ProcessQueryInformation | ProcessVmOperation | ProcessVmRead | ProcessVmWrite;
         var processHandle = OpenProcess(access, false, process.Id);
         if (processHandle == IntPtr.Zero)
@@ -414,28 +161,10 @@ internal static class Program
 
         try
         {
-            var originals = new List<bool>(patches.Count);
-            var patched = new List<bool>(patches.Count);
-
-            foreach (var patch in patches)
-            {
-                var actual = ReadBytes(processHandle, moduleBase + patch.Rva, patch.Original.Length);
-                originals.Add(actual.SequenceEqual(patch.Original));
-                patched.Add(actual.SequenceEqual(patch.Patched));
-            }
-
-            if (patched.All(value => value))
+            var patches = LocatePatches(processHandle, moduleBase);
+            if (InspectPatchState(processHandle, moduleBase, patches) == PatchState.AlreadyPatched)
             {
                 return PatchState.AlreadyPatched;
-            }
-
-            if (!originals.All(value => value))
-            {
-                var index = Enumerable.Range(0, patches.Count)
-                    .First(i => !originals[i]);
-                throw new InvalidDataException(
-                    $"Game memory does not match the supported version. Refusing to patch: {patches[index].Name} " +
-                    $"(RVA 0x{patches[index].Rva:X})");
             }
 
             var applied = new List<MemoryPatch>();
@@ -481,56 +210,318 @@ internal static class Program
         }
     }
 
-    private static List<MemoryPatch> CreatePatches(long moduleBase)
+    private static PatchState InspectPatchState(
+        IntPtr processHandle,
+        long moduleBase,
+        IReadOnlyList<MemoryPatch> patches)
     {
-        var result = new List<MemoryPatch>
+        var originals = new List<bool>(patches.Count);
+        var patched = new List<bool>(patches.Count);
+        foreach (var patch in patches)
         {
-            new(
-                "Character attribute roll",
-                0x000B9056,
-                Bytes("45 0F 45 D9 33 D2 41 F7 F3"),
-                Bytes("41 8B D1 FF CA 90 90 90 90")),
-            new(
-                "Damage and defense attribute roll",
-                0x001775AD,
-                Bytes("45 0F 45 D9 33 D2 41 F7 F3"),
-                Bytes("41 8B D1 FF CA 90 90 90 90")),
-            new(
-                "Skill attribute roll",
-                0x005082E2,
-                Bytes("41 0F 45 C9 33 D2 F7 F1"),
-                Bytes("41 8B D1 FF CA 90 90 90")),
-            new(
-                "Damage conversion multiplier",
-                0x0016929A,
-                Bytes("F3 48 0F 2A C0 F3 0F 59 C4 F3 0F 59 C1"),
-                Bytes("0F 28 C1 90 90 90 90 90 90 90 90 90 90"))
-        };
+            var actual = ReadBytes(processHandle, moduleBase + patch.Rva, patch.Original.Length);
+            originals.Add(actual.SequenceEqual(patch.Original));
+            patched.Add(actual.SequenceEqual(patch.Patched));
+        }
 
-        AddPointerPatch(result, moduleBase, "Cooldown modifier prefix", 0x00768618, 0x005063C0, 0x005067B0);
-        AddPointerPatch(result, moduleBase, "Cooldown modifier suffix", 0x00768620, 0x00506450, 0x00506870);
-        AddPointerPatch(result, moduleBase, "Cooldown modifier record", 0x00768628, 0x005064E0, 0x00506930);
-        AddPointerPatch(result, moduleBase, "Cooldown modifier base value", 0x00768690, 0x00507FB0, 0x005080F0);
-        AddPointerPatch(result, moduleBase, "Cooldown value prefix", 0x00768778, 0x005063C0, 0x005067B0);
-        AddPointerPatch(result, moduleBase, "Cooldown value suffix", 0x00768780, 0x00506450, 0x00506870);
-        AddPointerPatch(result, moduleBase, "Cooldown value record", 0x00768788, 0x005064E0, 0x00506930);
-        AddPointerPatch(result, moduleBase, "Cooldown value base", 0x007687F0, 0x00507FB0, 0x005080F0);
+        if (patched.All(value => value))
+        {
+            return PatchState.AlreadyPatched;
+        }
+
+        if (originals.All(value => value))
+        {
+            return PatchState.Applied;
+        }
+
+        var unexpectedIndex = Enumerable.Range(0, patches.Count)
+            .FirstOrDefault(i => !originals[i] && !patched[i], -1);
+        if (unexpectedIndex >= 0)
+        {
+            throw new InvalidDataException(
+                $"A located patch point has unexpected bytes. Refusing to patch: " +
+                $"{patches[unexpectedIndex].Name} (RVA 0x{patches[unexpectedIndex].Rva:X})");
+        }
+
+        throw new InvalidDataException(
+            "The patch points are in a mixed original/patched state. Restart Grim Dawn before trying again.");
+    }
+
+    private static List<MemoryPatch> LocatePatches(IntPtr processHandle, long moduleBase)
+    {
+        var image = ReadModuleImage(processHandle, moduleBase);
+        var result = new List<MemoryPatch>();
+
+        var integerLocators = RequireMatches(image, IntegerRollLocator, 2, "integer attribute rolls");
+        for (var index = 0; index < integerLocators.Count; index++)
+        {
+            result.Add(new MemoryPatch(
+                $"Integer attribute roll {index + 1}",
+                integerLocators[index] + 0x10,
+                Bytes("45 0F 45 D9 33 D2 41 F7 F3"),
+                Bytes("41 8B D1 FF CA 90 90 90 90")));
+        }
+
+        var skillLocator = RequireSingleMatch(image, SkillRollLocator, "skill attribute roll");
+        result.Add(new MemoryPatch(
+            "Skill attribute roll",
+            skillLocator + 0x16,
+            Bytes("41 0F 45 C9 33 D2 F7 F1"),
+            Bytes("41 8B D1 FF CA 90 90 90")));
+
+        var conversionLocator = RequireSingleMatch(image, ConversionLocator, "damage conversion");
+        result.Add(new MemoryPatch(
+            "Damage conversion multiplier",
+            conversionLocator + 0x09,
+            Bytes("F3 48 0F 2A C0 F3 0F 59 C4 F3 0F 59 C1"),
+            Bytes("0F 28 C1 90 90 90 90 90 90 90 90 90 90")));
+
+        var originalHandlers = LocateCooldownHandlerGroup(
+            image,
+            OriginalCooldownHandlers,
+            expectedCount: 3,
+            fieldOffset: 0x2C,
+            functionAdjustment: 0,
+            "original cooldown handlers");
+        var maximumHandlers = LocateCooldownHandlerGroup(
+            image,
+            MaximumCooldownHandlerTails,
+            expectedCount: 3,
+            fieldOffset: 0x04,
+            functionAdjustment: -0x40,
+            "maximum cooldown handlers");
+        var maximumBaseRva = RequireSingleMatch(image, MaximumCooldownBase, "maximum cooldown base handler");
+        var discriminatorRva = RequireSingleMatch(
+            image,
+            CooldownTableDiscriminator,
+            "cooldown table discriminator");
+
+        var originalTargets = new[] { 0x40, 0x48, 0x50 }
+            .Select(field => moduleBase + originalHandlers[(byte)field])
+            .ToArray();
+        var maximumTargets = new[] { 0x40, 0x48, 0x50 }
+            .Select(field => moduleBase + maximumHandlers[(byte)field])
+            .ToArray();
+        var maximumBase = moduleBase + maximumBaseRva;
+        var discriminator = moduleBase + discriminatorRva;
+
+        var tables = LocateCooldownTables(image, originalTargets, maximumTargets);
+        var originalBaseCandidates = tables
+            .Select(table => table.BaseHandler)
+            .Where(value => value != maximumBase)
+            .Distinct()
+            .ToArray();
+        if (originalBaseCandidates.Length != 1)
+        {
+            throw new InvalidDataException(
+                $"Expected one original cooldown base handler, found {originalBaseCandidates.Length}.");
+        }
+
+        var originalBase = originalBaseCandidates[0];
+        var targetTables = tables
+            .Where(table => table.Discriminator == discriminator &&
+                            (table.BaseHandler == originalBase || table.BaseHandler == maximumBase))
+            .OrderBy(table => table.Rva)
+            .ToArray();
+        if (targetTables.Length != 2)
+        {
+            throw new InvalidDataException(
+                $"Expected exactly two cooldown roll tables, found {targetTables.Length}.");
+        }
+
+        for (var tableIndex = 0; tableIndex < targetTables.Length; tableIndex++)
+        {
+            var table = targetTables[tableIndex];
+            for (var handlerIndex = 0; handlerIndex < 3; handlerIndex++)
+            {
+                result.Add(new MemoryPatch(
+                    $"Cooldown table {tableIndex + 1} handler {handlerIndex + 1}",
+                    table.Rva + handlerIndex * 8,
+                    BitConverter.GetBytes(originalTargets[handlerIndex]),
+                    BitConverter.GetBytes(maximumTargets[handlerIndex])));
+            }
+
+            result.Add(new MemoryPatch(
+                $"Cooldown table {tableIndex + 1} base value",
+                table.Rva + 0x78,
+                BitConverter.GetBytes(originalBase),
+                BitConverter.GetBytes(maximumBase)));
+        }
+
+        if (result.Count != 12)
+        {
+            throw new InvalidDataException($"Expected 12 patch points, located {result.Count}.");
+        }
+
         return result;
     }
 
-    private static void AddPointerPatch(
-        ICollection<MemoryPatch> patches,
-        long moduleBase,
-        string name,
-        long pointerRva,
-        long originalTargetRva,
-        long patchedTargetRva)
+    private static IReadOnlyList<long> RequireMatches(
+        ModuleImage image,
+        BytePattern pattern,
+        int expectedCount,
+        string name)
     {
-        patches.Add(new MemoryPatch(
-            name,
-            pointerRva,
-            BitConverter.GetBytes(moduleBase + originalTargetRva),
-            BitConverter.GetBytes(moduleBase + patchedTargetRva)));
+        var matches = image.FindExecutableMatches(pattern).Order().ToArray();
+        if (matches.Length != expectedCount)
+        {
+            throw new InvalidDataException(
+                $"Signature '{name}' expected {expectedCount} unique match(es), found {matches.Length}.");
+        }
+
+        return matches;
+    }
+
+    private static long RequireSingleMatch(ModuleImage image, BytePattern pattern, string name)
+    {
+        return RequireMatches(image, pattern, 1, name)[0];
+    }
+
+    private static Dictionary<byte, long> LocateCooldownHandlerGroup(
+        ModuleImage image,
+        BytePattern pattern,
+        int expectedCount,
+        int fieldOffset,
+        long functionAdjustment,
+        string name)
+    {
+        var matches = RequireMatches(image, pattern, expectedCount, name);
+        var result = new Dictionary<byte, long>();
+        foreach (var match in matches)
+        {
+            var field = image.ReadByte(match + fieldOffset);
+            if (field is not (0x40 or 0x48 or 0x50) ||
+                !result.TryAdd(field, match + functionAdjustment))
+            {
+                throw new InvalidDataException($"Signature '{name}' has an invalid handler layout.");
+            }
+        }
+
+        if (result.Count != 3)
+        {
+            throw new InvalidDataException($"Signature '{name}' did not resolve all three handlers.");
+        }
+
+        return result;
+    }
+
+    private static IReadOnlyList<CooldownTable> LocateCooldownTables(
+        ModuleImage image,
+        IReadOnlyList<long> originalTargets,
+        IReadOnlyList<long> maximumTargets)
+    {
+        var result = new List<CooldownTable>();
+        foreach (var section in image.Sections.Where(section => section.IsReadable && !section.IsExecutable))
+        {
+            for (var offset = 0; offset <= section.Data.Length - 0x80; offset += 8)
+            {
+                var firstIsOriginal = PointerTripletMatches(section.Data, offset, originalTargets);
+                var firstIsMaximum = PointerTripletMatches(section.Data, offset, maximumTargets);
+                if ((!firstIsOriginal && !firstIsMaximum) ||
+                    !PointerTripletMatches(section.Data, offset + 0x30, maximumTargets))
+                {
+                    continue;
+                }
+
+                var baseHandler = BitConverter.ToInt64(section.Data, offset + 0x78);
+                if (!image.IsExecutableAddress(baseHandler))
+                {
+                    continue;
+                }
+
+                result.Add(new CooldownTable(
+                    section.Rva + offset,
+                    BitConverter.ToInt64(section.Data, offset + 0x48),
+                    baseHandler));
+            }
+        }
+
+        if (result.Count < 2)
+        {
+            throw new InvalidDataException($"Expected cooldown handler tables, found {result.Count}.");
+        }
+
+        return result;
+    }
+
+    private static bool PointerTripletMatches(byte[] data, int offset, IReadOnlyList<long> targets)
+    {
+        return BitConverter.ToInt64(data, offset) == targets[0] &&
+               BitConverter.ToInt64(data, offset + 8) == targets[1] &&
+               BitConverter.ToInt64(data, offset + 16) == targets[2];
+    }
+
+    private static ModuleImage ReadModuleImage(IntPtr processHandle, long moduleBase)
+    {
+        var dosHeader = ReadBytes(processHandle, moduleBase, 0x40);
+        if (BitConverter.ToUInt16(dosHeader, 0) != 0x5A4D)
+        {
+            throw new InvalidDataException("Game.dll does not contain a valid DOS header.");
+        }
+
+        var ntHeaderRva = BitConverter.ToInt32(dosHeader, 0x3C);
+        if (ntHeaderRva <= 0 || ntHeaderRva > 0x100000)
+        {
+            throw new InvalidDataException("Game.dll contains an invalid PE header offset.");
+        }
+
+        var fileHeader = ReadBytes(processHandle, moduleBase + ntHeaderRva, 24);
+        if (BitConverter.ToUInt32(fileHeader, 0) != 0x00004550)
+        {
+            throw new InvalidDataException("Game.dll does not contain a valid PE signature.");
+        }
+
+        var sectionCount = BitConverter.ToUInt16(fileHeader, 6);
+        var optionalHeaderSize = BitConverter.ToUInt16(fileHeader, 20);
+        if (sectionCount is 0 or > 96 || optionalHeaderSize < 0x70)
+        {
+            throw new InvalidDataException("Game.dll contains an unsupported PE layout.");
+        }
+
+        var optionalHeader = ReadBytes(processHandle, moduleBase + ntHeaderRva + 24, optionalHeaderSize);
+        if (BitConverter.ToUInt16(optionalHeader, 0) != 0x020B)
+        {
+            throw new InvalidDataException("Only a 64-bit Game.dll image is supported.");
+        }
+
+        var imageSize = BitConverter.ToUInt32(optionalHeader, 0x38);
+        var sectionTableAddress = moduleBase + ntHeaderRva + 24 + optionalHeaderSize;
+        var sectionHeaders = ReadBytes(processHandle, sectionTableAddress, sectionCount * 40);
+        var sections = new List<ImageSection>();
+        for (var index = 0; index < sectionCount; index++)
+        {
+            var offset = index * 40;
+            var nameBytes = sectionHeaders.AsSpan(offset, 8);
+            var zero = nameBytes.IndexOf((byte)0);
+            var name = Encoding.ASCII.GetString(zero >= 0 ? nameBytes[..zero] : nameBytes);
+            var virtualSize = BitConverter.ToUInt32(sectionHeaders, offset + 8);
+            var rva = BitConverter.ToUInt32(sectionHeaders, offset + 12);
+            var rawSize = BitConverter.ToUInt32(sectionHeaders, offset + 16);
+            var characteristics = BitConverter.ToUInt32(sectionHeaders, offset + 36);
+            var size = virtualSize == 0 ? rawSize : virtualSize;
+            if (size == 0 || rva >= imageSize || size > imageSize - rva || size > int.MaxValue)
+            {
+                continue;
+            }
+
+            if ((characteristics & (ImageScnMemExecute | ImageScnMemRead)) == 0)
+            {
+                continue;
+            }
+
+            sections.Add(new ImageSection(
+                name,
+                rva,
+                ReadBytes(processHandle, moduleBase + rva, checked((int)size)),
+                characteristics));
+        }
+
+        if (sections.Count == 0 || sections.All(section => !section.IsExecutable))
+        {
+            throw new InvalidDataException("Game.dll does not expose a readable executable section.");
+        }
+
+        return new ModuleImage(moduleBase, sections);
     }
 
     private static byte[] Bytes(string hex)
@@ -643,73 +634,166 @@ internal static class Program
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool CloseHandle(IntPtr handle);
 
-    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-    private static extern IntPtr LoadLibraryEx(
-        string fileName,
-        IntPtr fileHandle,
-        uint flags);
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool FreeLibrary(IntPtr module);
-
     private sealed record MemoryPatch(
         string Name,
         long Rva,
         byte[] Original,
         byte[] Patched);
 
-    private sealed record ProcessModuleMatch(
-        Process Process,
-        ProcessModule Module);
+    private sealed record CooldownTable(
+        long Rva,
+        long Discriminator,
+        long BaseHandler);
 
-    private sealed record Options(
-        string? GamePath,
-        bool CheckOnly,
-        bool SelfTest,
-        bool NoWait)
+    private sealed record ImageSection(
+        string Name,
+        long Rva,
+        byte[] Data,
+        uint Characteristics)
     {
-        public static Options Parse(string[] args)
+        public bool IsExecutable => (Characteristics & ImageScnMemExecute) != 0;
+        public bool IsReadable => (Characteristics & ImageScnMemRead) != 0;
+
+        public bool ContainsRva(long rva)
         {
-            string? gamePath = null;
-            var checkOnly = false;
-            var selfTest = false;
-            var noWait = false;
+            return rva >= Rva && rva < Rva + Data.LongLength;
+        }
+    }
 
-            for (var i = 0; i < args.Length; i++)
+    private sealed class ModuleImage(long moduleBase, IReadOnlyList<ImageSection> sections)
+    {
+        public long ModuleBase { get; } = moduleBase;
+        public IReadOnlyList<ImageSection> Sections { get; } = sections;
+
+        public IReadOnlyList<long> FindExecutableMatches(BytePattern pattern)
+        {
+            var result = new List<long>();
+            foreach (var section in Sections.Where(section => section.IsExecutable))
             {
-                switch (args[i].ToLowerInvariant())
+                var searchOffset = 0;
+                while (searchOffset <= section.Data.Length - pattern.Anchor.Length)
                 {
-                    case "--game":
-                        if (++i >= args.Length)
-                        {
-                            throw new ArgumentException("--game requires a path.");
-                        }
+                    var relativeAnchor = section.Data.AsSpan(searchOffset).IndexOf(pattern.Anchor);
+                    if (relativeAnchor < 0)
+                    {
+                        break;
+                    }
 
-                        gamePath = args[i];
-                        break;
-                    case "--check":
-                        checkOnly = true;
-                        break;
-                    case "--self-test":
-                        selfTest = true;
-                        break;
-                    case "--no-wait":
-                        noWait = true;
-                        break;
-                    default:
-                        throw new ArgumentException($"Unknown argument: {args[i]}");
+                    var anchorOffset = searchOffset + relativeAnchor;
+                    var candidate = anchorOffset - pattern.AnchorOffset;
+                    if (candidate >= 0 &&
+                        candidate <= section.Data.Length - pattern.Length &&
+                        pattern.IsMatch(section.Data, candidate))
+                    {
+                        result.Add(section.Rva + candidate);
+                    }
+
+                    searchOffset = anchorOffset + 1;
                 }
             }
 
-            if (checkOnly && selfTest)
-            {
-                throw new ArgumentException("--check and --self-test cannot be used together.");
-            }
+            return result;
+        }
 
-            return new Options(gamePath, checkOnly, selfTest, noWait);
+        public byte ReadByte(long rva)
+        {
+            var section = Sections.FirstOrDefault(section => section.ContainsRva(rva)) ??
+                          throw new InvalidDataException($"RVA 0x{rva:X} is outside the scanned PE sections.");
+            return section.Data[checked((int)(rva - section.Rva))];
+        }
+
+        public bool IsExecutableAddress(long address)
+        {
+            var rva = address - ModuleBase;
+            return Sections.Any(section => section.IsExecutable && section.ContainsRva(rva));
         }
     }
+
+    private sealed class BytePattern
+    {
+        private readonly byte[] values;
+        private readonly byte[] masks;
+
+        private BytePattern(byte[] values, byte[] masks, int anchorOffset, byte[] anchor)
+        {
+            this.values = values;
+            this.masks = masks;
+            AnchorOffset = anchorOffset;
+            Anchor = anchor;
+        }
+
+        public int Length => values.Length;
+        public int AnchorOffset { get; }
+        public byte[] Anchor { get; }
+
+        public static BytePattern Parse(string pattern)
+        {
+            var tokens = pattern.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            var values = new byte[tokens.Length];
+            var masks = new byte[tokens.Length];
+            for (var index = 0; index < tokens.Length; index++)
+            {
+                if (tokens[index] == "??")
+                {
+                    continue;
+                }
+
+                values[index] = byte.Parse(tokens[index], NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+                masks[index] = 0xFF;
+            }
+
+            var bestStart = -1;
+            var bestLength = 0;
+            for (var index = 0; index < masks.Length;)
+            {
+                if (masks[index] == 0)
+                {
+                    index++;
+                    continue;
+                }
+
+                var start = index;
+                while (index < masks.Length && masks[index] != 0)
+                {
+                    index++;
+                }
+
+                if (index - start > bestLength)
+                {
+                    bestStart = start;
+                    bestLength = index - start;
+                }
+            }
+
+            if (bestStart < 0)
+            {
+                throw new ArgumentException("A byte pattern must contain at least one fixed byte.");
+            }
+
+            return new BytePattern(
+                values,
+                masks,
+                bestStart,
+                values.AsSpan(bestStart, bestLength).ToArray());
+        }
+
+        public bool IsMatch(byte[] data, int offset)
+        {
+            for (var index = 0; index < values.Length; index++)
+            {
+                if (masks[index] != 0 && data[offset + index] != values[index])
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+    }
+
+    private sealed record ProcessModuleMatch(
+        Process Process,
+        ProcessModule Module);
 
     private enum PatchState
     {
