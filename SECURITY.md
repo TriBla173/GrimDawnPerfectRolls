@@ -4,7 +4,7 @@ Grim Dawn Perfect Rolls is an unsigned runtime patcher. Its complete implementat
 
 ## Why security software may inspect the executable
 
-The application modifies a small, fixed set of addresses in the running Grim Dawn process. This requires Windows process-memory APIs that are also used by debuggers, modding tools, accessibility tools, and malicious software.
+The application locates and modifies a small, fixed set of game instructions and function pointers in the running Grim Dawn process. This requires Windows process-memory APIs that are also used by debuggers, modding tools, accessibility tools, and malicious software.
 
 The application imports:
 
@@ -17,22 +17,23 @@ The application imports:
 
 It does not use `CreateRemoteThread`, DLL injection, process hollowing, a kernel driver, persistence, privilege escalation, or security-software modification.
 
-## Version verification
+## Signature verification
 
-Before the game starts, the application calculates the SHA-256 hash of the installed x64 `Game.dll`. Only this supported hash is accepted:
+The application does not use a fixed DLL hash allowlist or fixed patch addresses. It parses the loaded PE image directly from the game process and scans executable and read-only sections for strict byte signatures.
 
-```text
-692E95458FFFF086489727B385796EF8831296A9F04E8B28F9E75A7C0DE1B807
-```
+Every signature has an exact expected match count. Cooldown pointer tables are also validated against independently located handler functions and executable section boundaries. Ambiguous, missing, partially patched, or structurally inconsistent results are rejected before any write occurs.
 
 Before writing any memory, every target address is compared with the expected original bytes. If any address differs, no patch is applied. If a write or post-write verification fails, previously applied changes are restored on a best-effort basis.
 
 ## Process scope
 
-The application searches only for a process named `Grim Dawn` containing a module named `Game.dll`. It then applies the fixed patch table defined by `CreatePatches`.
+The application continuously searches only for a process named `Grim Dawn` containing a module named `Game.dll`. When found, it builds a temporary 12-entry patch table from the validated signature results. After that process exits, monitoring resumes for the next game process.
 
 It does not:
 
+- discover or validate the game installation path;
+- read Steam or GOG registry entries;
+- launch Steam, GOG Galaxy, or Grim Dawn;
 - replace or modify `Game.dll` on disk;
 - directly edit character or stash files;
 - download or upload files;
@@ -41,19 +42,7 @@ It does not:
 - create scheduled tasks, services, startup entries, or registry persistence;
 - disable or modify antivirus software or the Windows firewall.
 
-The launcher invokes the registered Steam URI for AppID `219990` when starting the game. Steam itself may use the network; the launcher does not implement networking.
-
-All process-memory modifications disappear when Grim Dawn exits.
-
-## Self-test
-
-Run:
-
-```powershell
-GrimDawnPerfectRolls.exe --self-test
-```
-
-The self-test applies and verifies all patches against a private temporary memory mapping in the launcher process. It does not attach to Grim Dawn.
+All process-memory modifications disappear when Grim Dawn exits. The monitor itself remains open until the user closes it or presses `Ctrl+C`.
 
 ## Reporting a security issue
 
